@@ -807,7 +807,7 @@ public class [classname]:IExcelConfig
                     var fieldInfo = new FieldInfo();
 
                     fieldInfo.dec = sheet.Cells[idDecRawIndex, col].Value?.ToString();
-                    fieldInfo.dec = fieldInfo.dec.Replace("\n", "");
+                    fieldInfo.dec = fieldInfo.dec?.Replace("\n", "");
                     if (sheet.Cells[idDecRawIndex + 1, col].Value == null)
                     {
                         var a = idDecRawIndex + 1;
@@ -817,7 +817,9 @@ public class [classname]:IExcelConfig
                     fieldInfo.typeStr = sheet.Cells[idDecRawIndex + 2, col].Value?.ToString();
                     if (string.IsNullOrEmpty(fieldInfo.typeStr))
                     {
+                        return $"{fieldInfo.name} 字段未设定类型,当前设置字符串兜底,表路径:{excelFilePath}";
                         fieldInfo.typeStr = "string";
+                        Debug.LogError($"{fieldInfo.name} 字段未设定类型,当前设置字符串兜底,表路径:{excelFilePath}");
                     }
 
                     var dataStartRow = idDecRawIndex + 3;
