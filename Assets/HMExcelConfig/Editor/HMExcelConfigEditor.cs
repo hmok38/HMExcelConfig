@@ -11,15 +11,30 @@ namespace HMExcelConfigEditor
 {
     public class HMExcelConfigEditor : UnityEditor.EditorWindow
     {
+        /// <summary>记录导表面板中的源文件、选择状态和上次成功导出的摘要。</summary>
         private sealed class ExcelFileItem
         {
+            /// <summary>读取工作簿的完整路径。</summary>
             public string FullPath;
+            /// <summary>面板显示的完整工作簿文件名。</summary>
+            public string FileName;
+            /// <summary>决定导出组的逻辑表名。</summary>
+            public string ClassName;
+            /// <summary>在成功导出记录中查找该工作簿的键。</summary>
             public string RecordKey;
+            /// <summary>同组上次导出的文件已移除或改名。</summary>
+            public bool MemberRemoved;
+            /// <summary>本次扫描得到的文件摘要。</summary>
             public string CurrentHash;
+            /// <summary>上次成功导出时的文件摘要。</summary>
             public string ExportedHash;
+            /// <summary>文件名解析或读取失败的原因。</summary>
             public string Error;
+            /// <summary>是否勾选这个工作簿。</summary>
             public bool Selected;
+            /// <summary>是否有该源文件的成功导出记录。</summary>
             public bool HasExportRecord;
+            /// <summary>文件内容或组成员是否需要重新导出。</summary>
             public bool IsChanged;
         }
 
@@ -319,7 +334,7 @@ namespace HMExcelConfigEditor
                         var tooltip = string.IsNullOrEmpty(file.Error)
                             ? $"当前MD5: {file.CurrentHash}\n上次导出MD5: {(file.HasExportRecord ? file.ExportedHash : "无")}"
                             : file.Error;
-                        EditorGUILayout.LabelField(new GUIContent(file.RecordKey, tooltip),
+                        EditorGUILayout.LabelField(new GUIContent(file.FileName, tooltip),
                             GUILayout.ExpandWidth(true));
                         GUILayout.Label(status, GUILayout.Width(60));
                         GUI.contentColor = oldContentColor;
@@ -330,7 +345,7 @@ namespace HMExcelConfigEditor
             EditorGUILayout.EndScrollView();
             EditorGUILayout.LabelField($"Hash记录: {ExcelHelper.GetExcelHashRecordPath(HMExcelConfigSetting.Instance.JsonFilePath)}",
                 EditorStyles.miniLabel);
-            EditorGUILayout.HelpBox("橙色表名表示内容有变化或从未导出；同一主表的变体文件会作为一组导出。",
+            EditorGUILayout.HelpBox("勾选任一文件会导出同一表名的全部成员。每个变种分别合并主表和分表。橙色表示需要重新导出。",
                 MessageType.None);
         }
 
@@ -338,13 +353,14 @@ namespace HMExcelConfigEditor
         {
             if (!string.IsNullOrEmpty(file.Error)) return "读取失败";
             if (!file.HasExportRecord) return "未导出";
+            if (file.MemberRemoved) return "成员移除";
             return file.IsChanged ? "已变更" : "未变更";
         }
 
         private void RefreshExcelFiles(bool selectChangedByDefault)
         {
             var previousSelections = _excelFiles.ToDictionary(file => file.FullPath, file => file.Selected,
-                StringComparer.OrdinalIgnoreCase);
+                StringComparer.Ordinal);
             _excelFiles.Clear();
             _excelScanError = "";
 
@@ -363,10 +379,14 @@ namespace HMExcelConfigEditor
             {
                 foreach (var fileInfo in ExcelHelper.GetExcelFiles(configSetting.ExcelFilePath))
                 {
+                    var source = new ExcelWorkbookSource(fileInfo.FullName);
                     var item = new ExcelFileItem
                     {
                         FullPath = fileInfo.FullName,
-                        RecordKey = ExcelHelper.GetExcelHashRecordKey(configSetting.ExcelFilePath, fileInfo.FullName)
+                        FileName = fileInfo.Name,
+                        ClassName = source.ClassName,
+                        RecordKey = source.RecordKey(),
+                        Error = source.NameError
                     };
 
                     try
@@ -374,7 +394,7 @@ namespace HMExcelConfigEditor
                         item.CurrentHash = ExcelHelper.CalculateExcelFileHash(fileInfo.FullName);
                         item.HasExportRecord = hashRecords.TryGetValue(item.RecordKey, out var exportedHash);
                         item.ExportedHash = exportedHash;
-                        item.IsChanged = !item.HasExportRecord ||
+                        item.IsChanged = item.Error != null || !item.HasExportRecord ||
                                          !string.Equals(item.CurrentHash, item.ExportedHash,
                                              StringComparison.OrdinalIgnoreCase);
                     }
@@ -384,10 +404,21 @@ namespace HMExcelConfigEditor
                         item.IsChanged = true;
                     }
 
+                    _excelFiles.Add(item);
+                }
+
+                // 已删除的文件不能再勾选。让同组仍存在的文件能够通过“选择变更”触发重新导出。
+                var keys = new HashSet<string>(_excelFiles.Select(file => file.RecordKey), StringComparer.Ordinal);
+                var removedGroups = new HashSet<string>(hashRecords.Keys
+                    .Where(key => key.StartsWith("v2/", StringComparison.Ordinal) && !keys.Contains(key))
+                    .Select(key => key.Split('/')[1]), StringComparer.OrdinalIgnoreCase);
+                foreach (var item in _excelFiles)
+                {
+                    item.MemberRemoved = removedGroups.Contains(item.ClassName);
+                    item.IsChanged |= item.MemberRemoved;
                     item.Selected = selectChangedByDefault
                         ? item.IsChanged
                         : previousSelections.TryGetValue(item.FullPath, out var selected) ? selected : item.IsChanged;
-                    _excelFiles.Add(item);
                 }
 
                 _excelFiles.Sort((left, right) =>
@@ -395,7 +426,7 @@ namespace HMExcelConfigEditor
                     var changedComparison = right.IsChanged.CompareTo(left.IsChanged);
                     return changedComparison != 0
                         ? changedComparison
-                        : string.Compare(left.RecordKey, right.RecordKey, StringComparison.OrdinalIgnoreCase);
+                        : string.Compare(left.FileName, right.FileName, StringComparison.OrdinalIgnoreCase);
                 });
             }
             catch (Exception e)

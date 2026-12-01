@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -9,20 +9,22 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Emit;
 using OfficeOpenXml;
-using ProtoBuf;
 using UnityEngine;
 using UnityEngine.Events;
+using SymbolDisplay = Microsoft.CodeAnalysis.CSharp.SymbolDisplay;
 
 
 namespace HMExcelConfigEditor
 {
+    /// <summary>读取配置工作簿并生成配置类、Protobuf 数据和 JSON 数据。</summary>
     public class ExcelHelper
     {
+        /// <summary>导出记录在 JSON 输出目录中的文件名。</summary>
         public const string ExcelHashRecordFileName = "HMExcelConfigHashes.json";
 
+        /// <summary>配置类模板，其中来源占位符填写逻辑表名。</summary>
         public static string DataClassTemplate = @"using System.Collections.Generic;
 using ProtoBuf;
 using HMExcelConfig;
@@ -32,188 +34,230 @@ using HMExcelConfig;
 public class [classname]:IExcelConfig
 {";
 
+        /// <summary>带字段说明及 Protobuf 编号的属性模板。</summary>
         public static string DataFieldTemplate = @"
     /// <summary>[description]</summary>
     [ProtoMember([tag])]
     public [type] [name] { get; set; }";
 
 
-        private static Dictionary<string, string> codeMap = new Dictionary<string, string>();
-        private static Dictionary<string, string> categoryCodeMap = new Dictionary<string, string>();
-        private static Dictionary<string, string> variantMap = new Dictionary<string, string>();
-        private static Dictionary<string, ConfigInfo> configMap = new Dictionary<string, ConfigInfo>();
+        private static int _exportInProgress;
 
+        /// <summary>导出配置目录直属的所有有效工作簿，返回空字符串表示成功。</summary>
         public static async Task<string> ExportAllExcelToCode(string excelDir, string codeFileDir,
-            string categoryCodeTemplatePath,
-            string protoDataDir, string jsonDataDir, UnityAction<float, string> progressCB = null)
+            string categoryCodeTemplatePath, string protoDataDir, string jsonDataDir,
+            UnityAction<float, string> progressCB = null)
         {
-            if (!Directory.Exists(excelDir)) return "不存在目录:" + excelDir;
+            if (!Directory.Exists(excelDir))
+            {
+                return "不存在目录:" + excelDir;
+            }
 
             return await ExportSelectedExcelToCode(excelDir, GetExcelFiles(excelDir).Select(file => file.FullName),
                 codeFileDir, categoryCodeTemplatePath, protoDataDir, jsonDataDir, progressCB);
         }
 
-        /// <summary>
-        /// 导出选中的Excel。主表和变体表共用同一个配置类，选中其中任意一个时会自动导出整个配置组。
-        /// </summary>
+        /// <summary>勾选任一工作簿即导出整个逻辑表，各变种分别合并数据。成功返回空字符串。</summary>
         public static async Task<string> ExportSelectedExcelToCode(string excelDir,
             IEnumerable<string> selectedExcelFilePaths, string codeFileDir, string categoryCodeTemplatePath,
             string protoDataDir, string jsonDataDir, UnityAction<float, string> progressCB = null)
         {
-            if (!Directory.Exists(excelDir)) return "不存在目录:" + excelDir;
-            if (selectedExcelFilePaths == null) return "没有选择需要导出的Excel文件";
-
-            var allFiles = GetExcelFiles(excelDir);
-            var allFileMap = allFiles.ToDictionary(file => Path.GetFullPath(file.FullName),
-                file => file, StringComparer.OrdinalIgnoreCase);
-            var selectedPaths = new HashSet<string>(selectedExcelFilePaths
-                .Where(path => !string.IsNullOrWhiteSpace(path))
-                .Select(Path.GetFullPath), StringComparer.OrdinalIgnoreCase);
-            if (selectedPaths.Count == 0) return "没有选择需要导出的Excel文件";
-
-            foreach (var selectedPath in selectedPaths)
+            if (System.Threading.Interlocked.Exchange(ref _exportInProgress, 1) != 0)
             {
-                if (!allFileMap.ContainsKey(selectedPath))
-                {
-                    return $"选择的Excel文件不在配置目录中或文件类型不正确:{selectedPath}";
-                }
+                return "已有 Excel 导出正在进行。";
             }
 
-            var selectedClassNames = new HashSet<string>(selectedPaths
-                .Select(path => GetClassNameAndVariantName(path, out _)), StringComparer.Ordinal);
-            var files = allFiles
-                .Where(file => selectedClassNames.Contains(GetClassNameAndVariantName(file.FullName, out _)))
-                .ToArray();
-
-            var exportedHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             try
             {
-                foreach (var file in files)
+                if (!Directory.Exists(excelDir))
                 {
-                    exportedHashes[GetExcelHashRecordKey(excelDir, file.FullName)] = CalculateExcelFileHash(file.FullName);
+                    return "不存在目录:" + excelDir;
                 }
+
+                // 以物理路径接收勾选，以逻辑表名补齐组内文件。排序只使用变种名和分表名。
+                var paths = new HashSet<string>((selectedExcelFilePaths ?? Enumerable.Empty<string>())
+                    .Where(path => !string.IsNullOrWhiteSpace(path)).Select(Path.GetFullPath),
+                    StringComparer.OrdinalIgnoreCase);
+                if (paths.Count == 0)
+                {
+                    return "没有选择需要导出的Excel文件";
+                }
+
+                var catalog = GetExcelFiles(excelDir).Select(file => new ExcelWorkbookSource(file.FullName)).ToArray();
+                var selected = catalog.Where(file => paths.Contains(file.PathName)).ToArray();
+                paths.ExceptWith(selected.Select(file => file.PathName));
+                if (paths.Count > 0)
+                {
+                    return "选择的Excel文件不在配置目录中或文件类型不正确:" + paths.First();
+                }
+
+                var names = new HashSet<string>(selected.Select(file => file.ClassName), StringComparer.OrdinalIgnoreCase);
+                var groups = catalog.Where(file => names.Contains(file.ClassName))
+                    .OrderBy(file => file.Variant, StringComparer.Ordinal)
+                    .ThenBy(file => file.Part, StringComparer.Ordinal)
+                    .GroupBy(file => file.ClassName, StringComparer.OrdinalIgnoreCase).ToArray();
+                var nameError = CheckOutputNames(catalog, names);
+                if (nameError != null)
+                {
+                    return nameError;
+                }
+
+                if (!File.Exists(categoryCodeTemplatePath))
+                {
+                    return "不存在代码模版路径:" + categoryCodeTemplatePath;
+                }
+
+                var template = File.ReadAllText(categoryCodeTemplatePath);
+                var records = LoadExcelHashRecord(jsonDataDir, out var error);
+                if (!string.IsNullOrEmpty(error))
+                {
+                    // 摘要只是增量缓存。沿用原有恢复方式，成功导出后再重建记录。
+                    Debug.LogWarning(error);
+                }
+
+                var oldRecordKeys = records.Keys.ToLookup(key => key.Split('/')[1], StringComparer.OrdinalIgnoreCase);
+                var dataCode = new Dictionary<string, string>();
+                var categoryCode = new Dictionary<string, string>();
+                var completed = 0;
+                var total = groups.Sum(group => group.Count());
+                foreach (var group in groups)
+                {
+                    var baseline = group.First();
+                    foreach (var file in group)
+                    {
+                        progressCB?.Invoke(0.9f * ++completed / total, $"正在读取 {file.FileName}");
+                        ReadWorkbook(file, true);
+                        if (file != baseline)
+                        {
+                            CheckSchema(baseline, file);
+                        }
+                        await Task.Delay(10);
+                    }
+
+                    var variants = group.Select(file => file.Variant).Where(name => name.Length > 0)
+                        .Distinct(StringComparer.Ordinal);
+                    ExportExcelToCode(baseline, variants, template, protoDataDir, out var code, out var category);
+                    dataCode.Add(group.Key, code);
+                    categoryCode.Add(group.Key, category);
+                }
+
+                // 校验和序列化均在替换旧文件前完成。成功记录和业务产物一同提交。
+                progressCB?.Invoke(0.9f, "正在校验并生成数据");
+                var assembly = CompileAndRunCode(dataCode.Values.ToArray(), out error);
+                if (!string.IsNullOrEmpty(error))
+                {
+                    return $"动态生成代码发生错误: {error}";
+                }
+
+                using (var output = new ExcelExportFiles())
+                {
+                    foreach (var group in groups)
+                    {
+                        var name = group.Key;
+                        output.WriteText(Path.Combine(codeFileDir, name + ".cs"), dataCode[name], new UTF8Encoding(false));
+                        output.WriteText(Path.Combine(codeFileDir, name + "Category.cs"), categoryCode[name],
+                            new UTF8Encoding(false));
+                        StageGroup(group, assembly.GetType(name, true), protoDataDir, jsonDataDir,
+                            oldRecordKeys[name], records, output);
+                    }
+
+                    var sorted = new SortedDictionary<string, string>(records, StringComparer.Ordinal);
+                    output.WriteText(GetExcelHashRecordPath(jsonDataDir),
+                        Newtonsoft.Json.JsonConvert.SerializeObject(sorted, Newtonsoft.Json.Formatting.Indented),
+                        new UTF8Encoding(false));
+                    output.Commit();
+                }
+
+                return "";
             }
             catch (Exception e)
             {
-                return "计算Excel文件Hash失败:" + e;
+                return e is InvalidDataException ? e.Message : e.ToString();
+            }
+            finally
+            {
+                System.Threading.Interlocked.Exchange(ref _exportInProgress, 0);
+            }
+        }
+
+        private static string CheckOutputNames(ExcelWorkbookSource[] catalog, HashSet<string> selectedNames)
+        {
+            var selectedFiles = catalog.Where(file => selectedNames.Contains(file.ClassName)).ToArray();
+            var invalid = selectedFiles.FirstOrDefault(file => file.NameError != null);
+            if (invalid != null)
+            {
+                return invalid.NameError;
             }
 
-            if (!File.Exists(categoryCodeTemplatePath)) return "不存在代码模版路径:" + categoryCodeTemplatePath;
-            var categoryCodeTemplate = File.ReadAllText(categoryCodeTemplatePath);
-
-            codeMap.Clear();
-            categoryCodeMap.Clear();
-            variantMap.Clear();
-            configMap.Clear();
-
-            Dictionary<string, FileInfo> fileInfoMap = new Dictionary<string, FileInfo>();
-
-            for (int i = 0; i < files.Length; i++)
+            // 即使另一个表未勾选，也不能覆盖它的 Category 或大小写冲突的输出。
+            var owners = new Dictionary<string, ExcelWorkbookSource>(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in catalog.Where(source => source.NameError == null)
+                         .GroupBy(source => source.ClassName, StringComparer.Ordinal).Select(group => group.First()))
             {
-                try
+                foreach (var typeName in new[] { file.ClassName, file.ClassName + "Category" })
                 {
-                    var vFile = files[i];
-
-                    //跳过其他文件
-                    var fileName = Path.GetFileName(vFile.FullName);
-                    if (!IsExcelConfigFile(fileName))
+                    if (owners.TryGetValue(typeName, out var prior))
                     {
-                        continue;
-                    }
-
-                    var className = GetClassNameAndVariantName(vFile.FullName, out string variantName);
-
-                    progressCB?.Invoke(((float)(i + 1) / files.Length) * 0.9f, $"正在解析 {className}  {variantName} ");
-                    ConfigInfo info = null;
-                    if (configMap.ContainsKey(className))
-                    {
-                        info = configMap[className];
-                    }
-                    else
-                    {
-                        info = new ConfigInfo()
+                        if (selectedNames.Contains(file.ClassName) || selectedNames.Contains(prior.ClassName))
                         {
-                            className = className,
-                            variantDataMap = new Dictionary<string, List<FieldInfo>>()
-                        };
-                        configMap.Add(className, info);
-                    }
-
-                    if (!fileInfoMap.ContainsKey(className))
-                    {
-                        fileInfoMap.Add(className, vFile);
+                            return $"{prior.FileName} 与 {file.FileName} 的生成文件 {typeName}.cs 冲突。";
+                        }
                     }
                     else
                     {
-                        fileInfoMap[className] = vFile;
+                        owners.Add(typeName, file);
+                    }
+                }
+            }
+
+            foreach (var table in selectedFiles.GroupBy(file => file.ClassName))
+            {
+                foreach (var version in table.GroupBy(file => file.Variant, StringComparer.OrdinalIgnoreCase))
+                {
+                    var first = version.First();
+                    if (first.Variant.Length == 0 && string.Equals(table.Key + ".json", ExcelHashRecordFileName,
+                            StringComparison.OrdinalIgnoreCase))
+                    {
+                        return $"{first.FileName} 的默认 JSON 与导出记录 {ExcelHashRecordFileName} 同名。";
                     }
 
+                    var differentCase = version.FirstOrDefault(file => file.Variant != first.Variant);
+                    if (differentCase != null)
+                    {
+                        return $"{first.FileName} 与 {differentCase.FileName} 的变种目录仅大小写不同。";
+                    }
 
-                    var resultStr = GetExcelData(vFile.FullName, ref info);
-                    if (!string.IsNullOrEmpty(resultStr)) return resultStr;
-
-
-                    await Task.Delay(10);
+                    var duplicate = version.GroupBy(file => file.Part, StringComparer.OrdinalIgnoreCase)
+                        .FirstOrDefault(parts => parts.Count() > 1);
+                    if (duplicate != null)
+                    {
+                        var kind = duplicate.Key.Length == 0 ? "主表" : $"分表（{duplicate.Key}）";
+                        return $"{table.Key} 的同一版本重复声明{kind}：{string.Join("、", duplicate.Select(f => f.FileName))}";
+                    }
                 }
-                catch (Exception e)
+            }
+
+            return null;
+        }
+
+        private static void CheckSchema(ExcelWorkbookSource baseline, ExcelWorkbookSource source)
+        {
+            for (var i = 0; i < Math.Max(baseline.Fields.Count, source.Fields.Count); i++)
+            {
+                var expected = i < baseline.Fields.Count ? baseline.Fields[i] : null;
+                var actual = i < source.Fields.Count ? source.Fields[i] : null;
+                if (expected?.name != actual?.name || expected?.typeStr != actual?.typeStr)
                 {
-                    return e.ToString();
+                    throw new InvalidDataException($"{source.ClassName} 第 {i + 1} 个有效字段不同。" +
+                        $"基准 {baseline.FileName} / {baseline.SheetName} 为 {DescribeField(expected)}，" +
+                        $"{source.FileName} / {source.SheetName} 为 {DescribeField(actual)}。");
                 }
             }
+        }
 
-            foreach (var VARIABLE in configMap)
-            {
-                var vFile = fileInfoMap[VARIABLE.Key];
-                ExportExcelToCode(VARIABLE.Value, vFile.FullName, categoryCodeTemplate, protoDataDir, out string code,
-                    out string categoryCode);
-                if (!codeMap.ContainsKey(VARIABLE.Key)) codeMap.Add(VARIABLE.Key, code);
-                if (!categoryCodeMap.ContainsKey(VARIABLE.Key)) categoryCodeMap.Add(VARIABLE.Key, categoryCode);
-            }
-
-
-            progressCB?.Invoke(0.9f, "解析完毕,准备写入");
-            //全部完成了,写入文件
-
-            //var codeAsembly = GetAssembly(codeMap.Values.ToArray(), out string error);
-            var codeAsembly = CompileAndRunCode(codeMap.Values.ToArray(), out string error);
-            if (!string.IsNullOrEmpty(error))
-            {
-                return $"动态生成代码发生错误:" + error;
-            }
-
-            var types = codeAsembly.GetTypes();
-            for (int i = 0; i < types.Length; i++)
-            {
-                Debug.Log(types[i].FullName);
-            }
-
-            foreach (var codeKV in codeMap)
-            {
-                var result = WriteToFile(Path.Combine(codeFileDir, codeKV.Key) + ".cs", codeKV.Value);
-                if (!string.IsNullOrEmpty(result)) return result;
-
-                var type = codeAsembly.GetType(codeKV.Key);
-                if (!configMap.TryGetValue(codeKV.Key, out ConfigInfo configInfo))
-                {
-                    return $"没有找到{codeKV.Key}的数据";
-                }
-
-                if (!WriteDataToProtobuf(configInfo, type, protoDataDir, jsonDataDir, out string protoError))
-                {
-                    return $"写入{codeKV.Key}的数据时发生错误: {protoError}";
-                }
-            }
-
-            foreach (var codeKV in categoryCodeMap)
-            {
-                var result = WriteToFile(Path.Combine(codeFileDir, codeKV.Key) + "Category.cs", codeKV.Value);
-                if (!string.IsNullOrEmpty(result)) return result;
-            }
-
-            var hashResult = SaveExcelHashRecord(jsonDataDir, exportedHashes);
-            if (!string.IsNullOrEmpty(hashResult)) return hashResult;
-
-            return "";
+        private static string DescribeField(FieldInfo field)
+        {
+            return field == null ? "缺少字段" : $"{field.name} ({field.typeStr})";
         }
 
         /// <summary>
@@ -229,41 +273,36 @@ public class [classname]:IExcelConfig
                 .ToArray();
         }
 
+        /// <summary>取得当前 JSON 输出目录中的导出记录路径。</summary>
         public static string GetExcelHashRecordPath(string jsonDataDir)
         {
             return Path.Combine(jsonDataDir, ExcelHashRecordFileName);
         }
 
+        /// <summary>取得配置目录直属工作簿的变更记录键，文件名只以摘要保存。</summary>
         public static string GetExcelHashRecordKey(string excelDir, string excelFilePath)
         {
-            var excelDirectoryPath = Path.GetFullPath(excelDir)
-                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            var excelFullPath = Path.GetFullPath(excelFilePath);
-            var prefix = excelDirectoryPath + Path.DirectorySeparatorChar;
-            if (excelFullPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-            {
-                return excelFullPath.Substring(prefix.Length).Replace('\\', '/');
-            }
-
-            return Path.GetFileName(excelFullPath);
+            return new ExcelWorkbookSource(excelFilePath).RecordKey();
         }
 
+        /// <summary>读取源文件并计算用于比较导出内容的 MD5。</summary>
         public static string CalculateExcelFileHash(string excelFilePath)
         {
-            using (var md5 = MD5.Create())
             using (var stream = new FileStream(excelFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
             {
-                var hash = md5.ComputeHash(stream);
-                var builder = new StringBuilder(hash.Length * 2);
-                foreach (var value in hash)
-                {
-                    builder.Append(value.ToString("x2"));
-                }
-
-                return builder.ToString();
+                return CalculateStreamHash(stream);
             }
         }
 
+        private static string CalculateStreamHash(Stream stream)
+        {
+            using (var md5 = MD5.Create())
+            {
+                return BitConverter.ToString(md5.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
+            }
+        }
+
+        /// <summary>读取本版成功导出记录。旧版文件名键在首次重新导出时失效。</summary>
         public static Dictionary<string, string> LoadExcelHashRecord(string jsonDataDir, out string error)
         {
             var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -282,7 +321,11 @@ public class [classname]:IExcelConfig
                 {
                     foreach (var record in records)
                     {
-                        result[record.Key.Replace('\\', '/')] = record.Value;
+                        if (record.Key.StartsWith("v2/", StringComparison.Ordinal) ||
+                            record.Key.StartsWith("out2/", StringComparison.Ordinal))
+                        {
+                            result[record.Key] = record.Value;
+                        }
                     }
                 }
 
@@ -296,34 +339,6 @@ public class [classname]:IExcelConfig
             return result;
         }
 
-        private static string SaveExcelHashRecord(string jsonDataDir,
-            IReadOnlyDictionary<string, string> exportedHashes)
-        {
-            try
-            {
-                var records = LoadExcelHashRecord(jsonDataDir, out _);
-                foreach (var exportedHash in exportedHashes)
-                {
-                    records[exportedHash.Key] = exportedHash.Value;
-                }
-
-                if (!Directory.Exists(jsonDataDir))
-                {
-                    Directory.CreateDirectory(jsonDataDir);
-                }
-
-                var sortedRecords = new SortedDictionary<string, string>(records, StringComparer.OrdinalIgnoreCase);
-                var json = Newtonsoft.Json.JsonConvert.SerializeObject(sortedRecords,
-                    Newtonsoft.Json.Formatting.Indented);
-                File.WriteAllText(GetExcelHashRecordPath(jsonDataDir), json, new UTF8Encoding(false));
-                return "";
-            }
-            catch (Exception e)
-            {
-                return "保存Excel文件Hash记录失败:" + e;
-            }
-        }
-
         private static bool IsExcelConfigFile(string fileName)
         {
             return fileName.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase)
@@ -331,229 +346,131 @@ public class [classname]:IExcelConfig
                    && !fileName.Contains("#");
         }
 
-        private static bool WriteDataToProtobuf(ConfigInfo configInfo, Type type, string protoDataDir,
-            string jsonDataDir,
-            out string error)
+        private static void StageGroup(IGrouping<string, ExcelWorkbookSource> group, Type type,
+            string protoDir, string jsonDir, IEnumerable<string> oldRecordKeys,
+            Dictionary<string, string> records, ExcelExportFiles output)
         {
-            var propertyInfoMap = new Dictionary<string, PropertyInfo>();
-
-            //主表(非变种表)
-            if (configInfo.classFieldInfos != null)
+            // 记录 Protobuf 目录相对 JSON 记录的位置。整个工程搬家后仍能辨认上次导出的数据。
+            var separator = Path.DirectorySeparatorChar;
+            var jsonRoot = new Uri(Path.GetFullPath(jsonDir).TrimEnd(separator) + separator);
+            var protoRoot = new Uri(Path.GetFullPath(protoDir).TrimEnd(separator) + separator);
+            var destination = ExcelWorkbookSource.Digest(jsonRoot.MakeRelativeUri(protoRoot).ToString());
+            var versions = group.GroupBy(file => file.Variant, StringComparer.Ordinal).ToArray();
+            var current = new HashSet<string>(versions.Select(version => version.Key), StringComparer.OrdinalIgnoreCase);
+            foreach (var key in oldRecordKeys)
             {
-                var mainObjs = GetCsDataObject(configInfo.classFieldInfos, type, propertyInfoMap, configInfo.className,
-                    null, out error);
-                if (!string.IsNullOrEmpty(error))
+                var segments = key.Split('/');
+                if (segments.Length == 3 && segments[0] == "out2" && !current.Contains(segments[2]) &&
+                    (segments[2].Length == 0 || ExcelWorkbookSource.IsOutputName(segments[2])))
                 {
-                    return false;
+                    // JSON 记录与 JSON 数据共用根目录。只清理能确认归属的上一版产物。
+                    output.RemoveAsset(DataPath(jsonDir, group.Key, segments[2], ".json"));
+                    if (records[key] == destination)
+                    {
+                        output.RemoveAsset(DataPath(protoDir, group.Key, segments[2], ".bytes"));
+                    }
                 }
 
-                //  Serializer.NonGeneric.PrepareSerializer(type);
-                WriteToProbufDataFile(mainObjs, configInfo.className, "", protoDataDir, type, out error);
-                if (!string.IsNullOrEmpty(error))
-                {
-                    return false;
-                }
-
-                WriteToJsonDataFile(mainObjs, configInfo.className, "", jsonDataDir, out error);
-                if (!string.IsNullOrEmpty(error))
-                {
-                    return false;
-                }
+                records.Remove(key);
             }
 
-
-            //变种表
-            foreach (var VARIABLE in configInfo.variantDataMap)
+            foreach (var version in versions)
             {
-                var tempObjs = GetCsDataObject(VARIABLE.Value, type, propertyInfoMap, configInfo.className,
-                    VARIABLE.Key, out error);
-                if (!string.IsNullOrEmpty(error))
+                var rows = ReadVersionRows(type, version);
+                output.Write(DataPath(protoDir, group.Key, version.Key, ".bytes"),
+                    stream => ProtoBuf.Serializer.Serialize(stream, rows));
+                output.WriteText(DataPath(jsonDir, group.Key, version.Key, ".json"),
+                    Newtonsoft.Json.JsonConvert.SerializeObject(rows, Newtonsoft.Json.Formatting.Indented), Encoding.UTF8);
+                records["out2/" + group.Key + "/" + version.Key] = destination;
+                foreach (var file in version)
                 {
-                    return false;
-                }
-
-                WriteToProbufDataFile(tempObjs, configInfo.className, VARIABLE.Key, protoDataDir, type,
-                    out error);
-                if (!string.IsNullOrEmpty(error))
-                {
-                    return false;
-                }
-
-                WriteToJsonDataFile(tempObjs, configInfo.className, VARIABLE.Key, jsonDataDir, out error);
-                if (!string.IsNullOrEmpty(error))
-                {
-                    return false;
+                    records[file.RecordKey()] = file.ContentHash;
                 }
             }
-
-
-            //
-            // using (var ms = new System.IO.FileStream(Path.Combine(protoDataDir, configInfo.className),
-            //            FileMode.OpenOrCreate))
-            // {
-            //     //ProtoBuf.Serializer.Serialize(ms, testProtobuff);
-            // }
-
-            error = "";
-            return true;
         }
 
-        private static Array GetCsDataObject(List<FieldInfo> fieldInfos, Type type,
-            Dictionary<string, PropertyInfo> propertyInfoMap, string className, string varateName, out string error
-        )
+        private static string DataPath(string directory, string className, string variant, string extension)
         {
-            if (fieldInfos == null)
+            if (variant.Length > 0)
             {
-                //是主表,且主表没有变量的情况下(即没放主表)
-                error = "";
-                return Array.CreateInstance(type, 0);
+                directory = Path.Combine(directory, "variant", variant);
             }
 
-            var idDatas = fieldInfos[0].datas;
-            error = "";
-            Debug.Log($"正在处理数据:{className}  varateName:{varateName}");
-            //没有数据就不写?
-            //if (idDatas.Length == 0) return true;
+            return Path.Combine(directory, className + extension);
+        }
 
-            List<object> list = new List<object>();
-
-            for (int i = 0; i < idDatas.Length; i++)
+        private static Array ReadVersionRows(Type type, IGrouping<string, ExcelWorkbookSource> version)
+        {
+            var fields = version.First().Fields;
+            var properties = fields.Select(field => type.GetProperty(field.name, BindingFlags.Instance | BindingFlags.Public))
+                .ToArray();
+            for (var i = 0; i < fields.Count; i++)
             {
-                //检查ID字段,如果没有值则此行数据不要
-                if (idDatas[i] == null || string.IsNullOrEmpty(idDatas[i].Replace(" ", ""))) continue;
-                var clasV = Activator.CreateInstance(type);
-
-                for (int j = 0; j < fieldInfos.Count; j++)
+                if (properties[i] == null || !properties[i].CanWrite)
                 {
-                    var fieldInfo = fieldInfos[j];
-                    if (!propertyInfoMap.ContainsKey(fieldInfo.name))
+                    throw new InvalidDataException($"{version.First().FileName} 的字段 {fields[i].name} 在生成类 {type.Name} 中没有可写属性。");
+                }
+            }
+
+            var rows = new List<object>();
+            var firstRows = new Dictionary<object, (ExcelWorkbookSource File, int Row)>();
+            var duplicates = new Dictionary<object, List<string>>();
+            foreach (var source in version)
+            {
+                // 数据行按工作簿原顺序处理。使用导出后的 Id 值记录第一次出现的实际行号。
+                var ids = source.Fields[0].datas;
+                for (var i = 0; i < ids.Length; i++)
+                {
+                    if (ids[i] == null || string.IsNullOrEmpty(ids[i].Replace(" ", "")))
                     {
-                        var property = type.GetProperty(fieldInfo.name,
-                            BindingFlags.Public | BindingFlags.Instance);
-                        if (property == null)
+                        continue;
+                    }
+
+                    var row = Activator.CreateInstance(type);
+                    var rowNumber = source.DataStartRow + i;
+                    for (var column = 0; column < fields.Count; column++)
+                    {
+                        var field = source.Fields[column];
+                        var value = GetObjectByValue(field.typeStr, field.datas[i], out var error);
+                        if (!string.IsNullOrEmpty(error))
                         {
-                            error = $"获取数据时,发现{className} {varateName} 的属性{fieldInfo.name} 没有在类 {type.Name} 中找到";
-                            return null;
+                            throw new InvalidDataException($"{source.FileName} / {source.SheetName} 第 {rowNumber} 行，" +
+                                $"字段 {field.name} ({field.typeStr})，原值“{field.datas[i]}”：{error}");
                         }
 
-                        propertyInfoMap.Add(fieldInfo.name, property);
+                        properties[column].SetValue(row, value);
                     }
 
-
-                    var obj = GetObjectByValue(fieldInfo.typeStr, fieldInfo.datas[i], out string errorTemp);
-                    if (!string.IsNullOrEmpty(errorTemp))
+                    var id = properties[0].GetValue(row);
+                    if (firstRows.TryGetValue(id, out var first))
                     {
-                        error = $"获取数据时{className} {varateName} 的属性{fieldInfo.name} 的值转换错误:{errorTemp}";
-                        return null;
+                        if (!duplicates.TryGetValue(id, out var locations))
+                        {
+                            locations = new List<string> { $"{first.File.FileName} / {first.File.SheetName} 第 {first.Row} 行" };
+                            duplicates.Add(id, locations);
+                        }
+
+                        locations.Add($"{source.FileName} / {source.SheetName} 第 {rowNumber} 行");
+                    }
+                    else
+                    {
+                        firstRows.Add(id, (source, rowNumber));
                     }
 
-                    propertyInfoMap[fieldInfo.name].SetValue(clasV, obj);
+                    rows.Add(row);
                 }
-
-                list.Add(clasV);
             }
 
-
-            // for (int i = 0; i < list.Count; i++)
-            // {
-            //     Debug.Log(Newtonsoft.Json.JsonConvert.SerializeObject(list[i]));
-            // }
-
-            error = "";
-
-            var array = Array.CreateInstance(type, list.Count);
-
-            for (int i = 0; i < list.Count; i++)
+            if (duplicates.Count > 0)
             {
-                array.SetValue(list[i], i);
+                var label = version.Key.Length == 0 ? "默认数据" : $"变种 {version.Key}";
+                throw new InvalidDataException(string.Join("\n", duplicates.Select(pair =>
+                    $"{type.Name} {label}中 {fields[0].typeStr} Id = {pair.Key} 重复：{string.Join("、", pair.Value)}")));
             }
 
+            var array = Array.CreateInstance(type, rows.Count);
+            rows.CopyTo((object[])array);
             return array;
-        }
-
-        private static bool WriteToProbufDataFile(Array csDatas, string className, string varateName,
-            string protoDataDir, Type type, out string error)
-        {
-            try
-            {
-                string path = "";
-                string dir = "";
-                if (!string.IsNullOrEmpty(varateName))
-                {
-                    path = Path.Combine(protoDataDir, "variant");
-                    dir = Path.Combine(path, varateName);
-                }
-                else
-                {
-                    dir = protoDataDir;
-                }
-
-                if (!Directory.Exists(dir))
-                {
-                    Directory.CreateDirectory(dir);
-                }
-
-                path = Path.Combine(dir, className + ".bytes");
-
-
-                if (File.Exists(path))
-                {
-                    File.Delete(path);
-                }
-
-                using (var ms = new System.IO.FileStream(path,
-                           FileMode.OpenOrCreate))
-                {
-                    //ProtoBuf.Serializer.SerializeWithLengthPrefix(ms, csDatas,PrefixStyle.Fixed32);
-                    ProtoBuf.Serializer.Serialize(ms, csDatas);
-                }
-
-                error = "";
-                return true;
-            }
-            catch (Exception e)
-            {
-                error = e.ToString();
-                return false;
-            }
-        }
-
-        private static bool WriteToJsonDataFile(Array csDatas, string className, string varateName, string protoDataDir,
-            out string error)
-        {
-            try
-            {
-                string dir = "";
-                if (!string.IsNullOrEmpty(varateName))
-                {
-                    dir = Path.Combine(protoDataDir, "variant", varateName);
-                }
-                else
-                {
-                    dir = protoDataDir;
-                }
-
-                if (!Directory.Exists(dir))
-                {
-                    Directory.CreateDirectory(dir);
-                }
-
-                var path = Path.Combine(dir, className + ".json");
-                if (File.Exists(path))
-                {
-                    File.Delete(path);
-                }
-
-                var json = Newtonsoft.Json.JsonConvert.SerializeObject(csDatas, Newtonsoft.Json.Formatting.Indented);
-                File.WriteAllText(path, json, Encoding.UTF8);
-                error = "";
-                return true;
-            }
-            catch (Exception e)
-            {
-                error = e.ToString();
-                return false;
-            }
         }
 
         private static object GetObjectByValue(string typeStr, string valueStr, out string error)
@@ -750,225 +667,210 @@ public class [classname]:IExcelConfig
         }
 
 
+        /// <summary>读取单个工作簿，按原有接口将字段放入默认表或指定变种。</summary>
         public static string GetExcelData(string excelFilePath, ref ConfigInfo configInfo)
-        {
-            var fileName = Path.GetFileName(excelFilePath);
-            if (!IsExcelConfigFile(fileName))
-            {
-                return "文件类型不正确:" + excelFilePath;
-            }
-
-            var className = GetClassNameAndVariantName(excelFilePath, out string variantName);
-            configInfo.className = className;
-
-            var fieldInfos = new List<FieldInfo>();
-            ExcelPackage.LicenseContext = LicenseContext.NonCommercial;
-            using (var pa = new ExcelPackage(new FileInfo(excelFilePath)))
-            {
-                var sheet = pa.Workbook.Worksheets.FirstOrDefault();
-                if (sheet == null)
-                {
-                    return "文件内不存在sheet表:" + excelFilePath;
-                }
-
-                int idDecRawIndex = -1;
-                int idDecColIndex = -1;
-
-                var start = sheet.Dimension.Start;
-                var end = sheet.Dimension.End;
-                //按列读取
-                for (var col = start.Column; col <= end.Column; col++)
-                {
-                    //找ID字段,确定表格的第一个字段位置
-                    if (idDecRawIndex == -1)
-                    {
-                        for (int row = start.Row; row <= end.Row; row++)
-                        {
-                            if (sheet.Cells[row, col].Value != null &&
-                                sheet.Cells[row, col].Value.ToString().ToLower().Equals("id")
-                                && sheet.Cells[row + 1, col].Value != null
-                                && (sheet.Cells[row + 1, col].Value.ToString().ToLower().Equals("string") ||
-                                    sheet.Cells[row + 1, col].Value.ToString().ToLower().Equals("int")))
-                            {
-                                idDecRawIndex = row - 1;
-                                idDecColIndex = col;
-                                break;
-                            }
-                        }
-                    }
-
-                    if (idDecRawIndex == -1) continue;
-                    if (sheet.Cells[idDecRawIndex + 1, col] == null ||
-                        sheet.Cells[idDecRawIndex + 1, col].Value == null
-                        || sheet.Cells[Mathf.Max(idDecRawIndex - 1, start.Row), col].Value?.ToString().IndexOf("#") == 0
-                        || sheet.Cells[Mathf.Max(idDecRawIndex, start.Row), col].Value?.ToString().IndexOf("#") == 0
-                        || sheet.Cells[Mathf.Max(idDecRawIndex - 10, start.Row), col].Value?.ToString().IndexOf("#") ==
-                        0) continue;
-                    var fieldInfo = new FieldInfo();
-
-                    fieldInfo.dec = sheet.Cells[idDecRawIndex, col].Value?.ToString();
-                    fieldInfo.dec = fieldInfo.dec?.Replace("\n", "");
-                    if (sheet.Cells[idDecRawIndex + 1, col].Value == null)
-                    {
-                        var a = idDecRawIndex + 1;
-                    }
-
-                    fieldInfo.name = sheet.Cells[idDecRawIndex + 1, col].Value.ToString();
-                    fieldInfo.typeStr = sheet.Cells[idDecRawIndex + 2, col].Value?.ToString();
-                    if (string.IsNullOrEmpty(fieldInfo.typeStr))
-                    {
-                        return $"{fieldInfo.name} 字段未设定类型,当前设置字符串兜底,表路径:{excelFilePath}";
-                        fieldInfo.typeStr = "string";
-                        Debug.LogError($"{fieldInfo.name} 字段未设定类型,当前设置字符串兜底,表路径:{excelFilePath}");
-                    }
-
-                    var dataStartRow = idDecRawIndex + 3;
-                    fieldInfo.datas = new string[end.Row + 1 - dataStartRow];
-                    //if(fieldInfo.datas.Length==0)Debug.Log($"表{excelFilePath} 数据数量为0");
-                    for (int row = dataStartRow; row < end.Row + 1; row++)
-                    {
-                        //这一行的第一列的前一列不为空,且以#开始的,代表是注释符号,这一行数据不要
-                        if (sheet.Cells[row, Mathf.Max(idDecColIndex - 1, 1)].Value?.ToString().IndexOf("#") == 0)
-                            continue;
-                        var v = sheet.Cells[row, col].Value;
-                        string vStr = (v != null ? v.ToString() : "");
-
-                        fieldInfo.datas[row - dataStartRow] = vStr;
-                    }
-
-                    fieldInfos.Add(fieldInfo);
-                }
-            }
-
-            if (string.IsNullOrEmpty(variantName))
-            {
-                configInfo.classFieldInfos = fieldInfos;
-            }
-            else
-            {
-                //if (configInfo.classFieldInfos == null) configInfo.classFieldInfos = fieldInfos;
-                if (configInfo.variantDataMap.ContainsKey(variantName))
-                {
-                    Debug.Log("11");
-                }
-
-                configInfo.variantDataMap.Add(variantName, fieldInfos);
-            }
-
-            return "";
-        }
-
-        /// <summary>
-        /// 根据文件名获得类名和变体名
-        /// </summary>
-        /// <param name="excelFilePath"></param>
-        /// <param name="variantName"></param>
-        /// <returns></returns>
-        private static string GetClassNameAndVariantName(string excelFilePath, out string variantName)
-        {
-            variantName = "";
-            var fileName = Path.GetFileName(excelFilePath);
-
-
-            var fileNameWithoutExtension = Path.GetFileNameWithoutExtension(fileName);
-
-            //使用了变种表
-            if (fileNameWithoutExtension.Contains('.'))
-            {
-                var fileNames = fileNameWithoutExtension.Split('.');
-                fileNameWithoutExtension = fileNames[0];
-                variantName = fileNames[1];
-            }
-
-            return fileNameWithoutExtension;
-        }
-
-        private static void ExportExcelToCode(ConfigInfo configInfo, string filePath,
-            string categoryCodeTemplate, string protoDataDir,
-            out string code, out string categoryCode)
-        {
-            var fieldInfos = configInfo.classFieldInfos ?? configInfo.variantDataMap.First().Value;
-            if (fieldInfos == null)
-            {
-                Debug.LogError($"主表没有字段,变种表也没有字段,{filePath}");
-            }
-
-            DirectoryInfo directoryInfo = new DirectoryInfo(Application.dataPath);
-            var dirFullName = directoryInfo.Parent.FullName + Path.DirectorySeparatorChar;
-            var className = GetClassNameAndVariantName(filePath, out string variantName);
-            var classCode = DataClassTemplate;
-            classCode = classCode.Replace("[classname]", className);
-
-            var path = filePath.Replace(dirFullName, ""); //移除项目根目录以上的路径
-            classCode = classCode.Replace("[filepath]", path);
-            for (int i = 0; i < fieldInfos.Count; i++)
-            {
-                var field = fieldInfos[i];
-                if (field != null)
-                {
-                    var fieldTmp = DataFieldTemplate;
-
-                    fieldTmp = fieldTmp.Replace("[description]", field.dec);
-                    fieldTmp = fieldTmp.Replace("[tag]", (i + 1).ToString());
-                    fieldTmp = fieldTmp.Replace("[type]", field.typeStr);
-                    fieldTmp = fieldTmp.Replace("[name]", field.name);
-                    classCode += fieldTmp;
-                }
-            }
-
-            classCode += "\n}";
-
-            code = classCode;
-
-            bool haveVariant = configInfo.variantDataMap.Count > 0;
-            string dataUrl = protoDataDir + "/" + className + ".bytes";
-            string variantNames = "";
-            if (haveVariant)
-            {
-                dataUrl = protoDataDir + "/variant/[variantName]/" + className + ".bytes";
-                foreach (var variantData in configInfo.variantDataMap)
-                {
-                    if (!string.IsNullOrEmpty(variantData.Key))
-                    {
-                        if (variantNames.Length <= 0)
-                        {
-                            variantNames = $"\"{variantData.Key}\"";
-                        }
-                        else
-                        {
-                            variantNames = $"{variantNames},\"{variantData.Key}\"";
-                        }
-                    }
-                }
-            }
-
-            var categoryClassCode = categoryCodeTemplate;
-            categoryClassCode = categoryClassCode.Replace("[classname]", className)
-                .Replace("[idtype]", fieldInfos[0].typeStr).Replace("[dataUrl]", dataUrl)
-                .Replace("[haveVariant]", haveVariant.ToString().ToLower()).Replace("[VariantNames]", variantNames);
-            categoryCode = categoryClassCode;
-        }
-
-        private static string WriteToFile(string filePath, string codeContent)
         {
             try
             {
-                FileInfo fileInfo = new FileInfo(filePath);
-                DirectoryInfo directoryInfo = fileInfo.Directory;
-                if (!Directory.Exists(directoryInfo.FullName))
+                var file = new ExcelWorkbookSource(excelFilePath);
+                if (!IsExcelConfigFile(file.FileName))
                 {
-                    Directory.CreateDirectory(directoryInfo.FullName);
+                    return "文件类型不正确:" + excelFilePath;
                 }
 
+                if (file.NameError != null)
+                {
+                    return file.NameError;
+                }
 
-                File.WriteAllText(filePath, codeContent);
+                ReadWorkbook(file);
+                configInfo.className = file.ClassName;
+                if (file.Variant.Length == 0)
+                {
+                    configInfo.classFieldInfos = file.Fields;
+                }
+                else
+                {
+                    if (configInfo.variantDataMap == null)
+                    {
+                        configInfo.variantDataMap = new Dictionary<string, List<FieldInfo>>();
+                    }
+
+                    configInfo.variantDataMap.Add(file.Variant, file.Fields);
+                }
+
+                return "";
             }
             catch (Exception e)
             {
-                return e.Message;
+                return $"{excelFilePath}：{e.Message}";
+            }
+        }
+
+        private static void ReadWorkbook(ExcelWorkbookSource file, bool forCodeExport = false)
+        {
+            try
+            {
+                // 哈希与表格解析共用本次读取的字节，导出期间重新保存工作簿会在下次刷新时显示为变更。
+                using (var snapshot = new MemoryStream())
+                {
+                    using (var input = new FileStream(file.PathName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    {
+                        input.CopyTo(snapshot);
+                    }
+
+                    snapshot.Position = 0;
+                    if (forCodeExport)
+                    {
+                        file.ContentHash = CalculateStreamHash(snapshot);
+                        snapshot.Position = 0;
+                    }
+                    ExcelPackage.LicenseContext = LicenseContext.NonCommercial;
+                    using (var package = new ExcelPackage(snapshot))
+                    {
+                        var sheet = package.Workbook.Worksheets.FirstOrDefault();
+                        if (sheet == null || sheet.Dimension == null)
+                        {
+                            throw new InvalidDataException(sheet == null ? "没有工作表。" : $"工作表 {sheet.Name} 为空。");
+                        }
+
+                        file.SheetName = sheet.Name;
+                        file.Fields = ReadFields(file, sheet, forCodeExport);
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                throw new InvalidDataException($"{file.FileName}：{e.Message}", e);
+            }
+        }
+
+        private static List<FieldInfo> ReadFields(ExcelWorkbookSource file, ExcelWorksheet sheet, bool forCodeExport)
+        {
+            var start = sheet.Dimension.Start;
+            var end = sheet.Dimension.End;
+            var idRow = -1;
+            var idColumn = -1;
+            var possibleId = "";
+            // 沿用从左到右定位 Id、从上到下读行的规则。记录 Excel 行号用于报告原位置。
+            for (var col = start.Column; col <= end.Column && idRow < 0; col++)
+            {
+                for (var row = start.Row; row <= end.Row; row++)
+                {
+                    if (!string.Equals(sheet.Cells[row, col].Value?.ToString(), "Id", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    var idType = row < end.Row ? sheet.Cells[row + 1, col].Value?.ToString() : null;
+                    if (string.Equals(idType, "int", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(idType, "string", StringComparison.OrdinalIgnoreCase))
+                    {
+                        idRow = row;
+                        idColumn = col;
+                        break;
+                    }
+
+                    possibleId = $"，{sheet.Cells[row, col].Address} 下方的类型为“{idType}”";
+                }
             }
 
-            return "";
+            if (idRow < 0)
+            {
+                throw new InvalidDataException($"{sheet.Name} 缺少类型为 int 或 string 的 Id 表头{possibleId}。");
+            }
+
+            var fields = new List<FieldInfo>();
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            var descriptionRow = idRow - 1;
+            file.DataStartRow = idRow + 2;
+            for (var col = idColumn; col <= end.Column; col++)
+            {
+                var cell = sheet.Cells[idRow, col];
+                if (cell.Value == null ||
+                    sheet.Cells[Math.Max(descriptionRow - 1, start.Row), col].Value?.ToString().StartsWith("#") == true ||
+                    sheet.Cells[Math.Max(descriptionRow, start.Row), col].Value?.ToString().StartsWith("#") == true ||
+                    sheet.Cells[Math.Max(descriptionRow - 10, start.Row), col].Value?.ToString().StartsWith("#") == true)
+                {
+                    continue;
+                }
+
+                var field = new FieldInfo
+                {
+                    name = cell.Value.ToString(),
+                    typeStr = sheet.Cells[idRow + 1, col].Value?.ToString(),
+                    dec = descriptionRow >= start.Row ? sheet.Cells[descriptionRow, col].Value?.ToString().Replace("\n", "") : null,
+                    datas = new string[end.Row + 1 - file.DataStartRow]
+                };
+                if (string.IsNullOrEmpty(field.typeStr))
+                {
+                    throw new InvalidDataException($"{sheet.Name} / {sheet.Cells[idRow + 1, col].Address} 的字段 {field.name} 未设定类型。");
+                }
+
+                // 单表转 JSON 允许使用非 C# 属性名。只有生成配置代码时才检查属性和序列化契约。
+                if (forCodeExport)
+                {
+                    if (!ExcelWorkbookSource.IsIdentifier(field.name) || !names.Add(field.name))
+                    {
+                        throw new InvalidDataException($"{sheet.Name} / {cell.Address} 的字段名“{field.name}”无效或重复。");
+                    }
+
+                    var typeName = field.typeStr.EndsWith("[]", StringComparison.Ordinal)
+                        ? field.typeStr.Substring(0, field.typeStr.Length - 2) : field.typeStr;
+                    if (GetBaseType(typeName, out _) == null)
+                    {
+                        throw new InvalidDataException($"{sheet.Name} / {sheet.Cells[idRow + 1, col].Address} " +
+                            $"的字段 {field.name} 不支持类型“{field.typeStr}”。");
+                    }
+                }
+
+                for (var row = file.DataStartRow; row <= end.Row; row++)
+                {
+                    if (sheet.Cells[row, Math.Max(idColumn - 1, 1)].Value?.ToString().StartsWith("#") == true)
+                    {
+                        continue;
+                    }
+
+                    field.datas[row - file.DataStartRow] = sheet.Cells[row, col].Value?.ToString() ?? "";
+                }
+
+                fields.Add(field);
+            }
+
+            if (fields.Count == 0 || (forCodeExport && (fields[0].name != "Id" ||
+                (fields[0].typeStr != "int" && fields[0].typeStr != "string"))))
+            {
+                throw new InvalidDataException($"{sheet.Name} / {sheet.Cells[idRow, idColumn].Address} 的首个有效字段须为 Id（int 或 string）。");
+            }
+
+            return fields;
+        }
+
+        private static void ExportExcelToCode(ExcelWorkbookSource baseline, IEnumerable<string> variants,
+            string categoryCodeTemplate, string protoDataDir, out string code, out string categoryCode)
+        {
+            // 来源仅写逻辑表名。协议编号由基准表的有效字段顺序决定。
+            var className = baseline.ClassName;
+            var builder = new StringBuilder(DataClassTemplate.Replace("[classname]", className).Replace("[filepath]", className));
+            for (var i = 0; i < baseline.Fields.Count; i++)
+            {
+                var field = baseline.Fields[i];
+                var description = Regex.Replace(field.dec ?? "", @"[\r\n\u0085\u2028\u2029]", "");
+                builder.Append(DataFieldTemplate.Replace("[tag]", (i + 1).ToString()).Replace("[type]", field.typeStr)
+                    .Replace("[name]", field.name).Replace("[description]", System.Security.SecurityElement.Escape(description)));
+            }
+
+            code = builder.Append("\n}").ToString();
+            var variantNames = variants.ToArray();
+            var haveVariant = variantNames.Length > 0;
+            var dataUrl = haveVariant ? protoDataDir + "/variant/[variantName]/" + className + ".bytes"
+                : protoDataDir + "/" + className + ".bytes";
+            var variantLiterals = variantNames.Select(name => SymbolDisplay.FormatLiteral(name, true));
+            categoryCode = categoryCodeTemplate.Replace("[classname]", className)
+                .Replace("[idtype]", baseline.Fields[0].typeStr)
+                .Replace("[dataUrl]", SymbolDisplay.FormatLiteral(dataUrl, false))
+                .Replace("[haveVariant]", haveVariant ? "true" : "false")
+                .Replace("[VariantNames]", string.Join(",", variantLiterals));
         }
 
         private static bool ConvertType(string type, string value, out string result)
@@ -1030,17 +932,25 @@ public class [classname]:IExcelConfig
             return true;
         }
 
+        /// <summary>保存一个有效字段的名称、类型、说明和各行的原始值。</summary>
         public class FieldInfo
         {
+            /// <summary>表头中声明的字段名。</summary>
             public string name;
+            /// <summary>表头中声明的字段类型。</summary>
             public string typeStr;
+            /// <summary>字段说明行中的文字。</summary>
             public string dec;
+            /// <summary>从数据起始行开始的单元格值，注释行保留空位。</summary>
             public string[] datas;
         }
 
+        /// <summary>供单工作簿读取接口返回配置类名称及默认表、变种表字段。</summary>
         public class ConfigInfo
         {
+            /// <summary>从工作簿文件名解析出的逻辑表名。</summary>
             public string className;
+            /// <summary>默认工作簿的字段。</summary>
             public List<FieldInfo> classFieldInfos;
 
             /// <summary>
@@ -1049,10 +959,13 @@ public class [classname]:IExcelConfig
             /// </summary>
             public Dictionary<string, List<FieldInfo>> variantDataMap;
 
+            /// <summary>调用方保存的配置类代码。</summary>
             public string dataCode;
 
+            /// <summary>调用方保存的配置类类型。</summary>
             public Type dataClassType;
 
+            /// <summary>调用方保存的 Category 类代码。</summary>
             public string categoryCode;
         }
 
@@ -1070,17 +983,33 @@ public class [classname]:IExcelConfig
             }
 
             UnityEditor.EditorUtility.DisplayProgressBar("正在读取excel", "正在读取Excel文件:" + excelPath, 0.1f);
-            ConfigInfo configInfo = new ConfigInfo();
-            var info = GetExcelData(excelPath, ref configInfo);
-            int dataCount = configInfo.classFieldInfos[0].datas.Length;
+            var source = new ExcelWorkbookSource(excelPath);
+            try
+            {
+                if (!IsExcelConfigFile(source.FileName))
+                {
+                    throw new InvalidDataException("文件类型不正确:" + excelPath);
+                }
+
+                // 此 API 仅读取指定工作簿，不因分表或变种名隐式加载其他文件。
+                ReadWorkbook(source);
+            }
+            catch (Exception e)
+            {
+                UnityEditor.EditorUtility.ClearProgressBar();
+                Debug.LogError(e.Message);
+                return null;
+            }
+
+            int dataCount = source.Fields[0].datas.Length;
             UnityEditor.EditorUtility.DisplayProgressBar("正在读取excel", "转换数据", 0.5f);
             List<Dictionary<string, object>> datas = new List<Dictionary<string, object>>();
             for (int i = 0; i < dataCount; i++)
             {
                 Dictionary<string, object> map = new Dictionary<string, object>();
-                for (int fieldIndex = 0; fieldIndex < configInfo.classFieldInfos.Count; fieldIndex++)
+                for (int fieldIndex = 0; fieldIndex < source.Fields.Count; fieldIndex++)
                 {
-                    var sFieldInfo = configInfo.classFieldInfos[fieldIndex];
+                    var sFieldInfo = source.Fields[fieldIndex];
                     if (sFieldInfo.typeStr.Contains('[') || sFieldInfo.typeStr.Contains(']'))
                     {
                         Debug.LogError($"不支持数组类型导出到Json 字段名:{sFieldInfo.name} 类型:{sFieldInfo.typeStr}");
