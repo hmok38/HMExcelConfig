@@ -1,0 +1,386 @@
+﻿[
+  {
+    "Id": 1,
+    "ValueType": 1.01,
+    "ValueTypeList": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "Name": "字符串不用特意加冒号",
+    "NameList": [
+      "第一段",
+      "第2段",
+      "冒号是不会当成内容的",
+      "冒号内的,号也不会分割字符串"
+    ],
+    "ValueBool": false,
+    "ValueBoolList": [
+      false,
+      false,
+      true
+    ]
+  },
+  {
+    "Id": 2,
+    "ValueType": 2.01,
+    "ValueTypeList": [
+      2
+    ],
+    "Name": "\"加了的话,冒号也会被当成内容保存\"",
+    "NameList": [
+      "只有一个可以加冒号,前后都有,冒号就会被移除"
+    ],
+    "ValueBool": true,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 3,
+    "ValueType": 3.01,
+    "ValueTypeList": [
+      3,
+      4
+    ],
+    "Name": "名字",
+    "NameList": [
+      "原来就有冒号,那就再加个冒号\"",
+      "第2段"
+    ],
+    "ValueBool": true,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 4,
+    "ValueType": 4.01,
+    "ValueTypeList": [
+      4,
+      1
+    ],
+    "Name": "也可以输入数字,但是会被当成字符串用",
+    "NameList": [],
+    "ValueBool": true,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 5,
+    "ValueType": 5.01,
+    "ValueTypeList": [],
+    "Name": "左边的数组为空表示没有值,即没有元素的列表,不会是Null",
+    "NameList": [],
+    "ValueBool": false,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 7,
+    "ValueType": 0.0,
+    "ValueTypeList": [
+      4,
+      4
+    ],
+    "Name": "",
+    "NameList": [],
+    "ValueBool": false,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 8,
+    "ValueType": 8.01,
+    "ValueTypeList": [
+      4,
+      5
+    ],
+    "Name": "",
+    "NameList": [],
+    "ValueBool": false,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 9,
+    "ValueType": 9.01,
+    "ValueTypeList": [
+      4,
+      6
+    ],
+    "Name": "",
+    "NameList": [],
+    "ValueBool": false,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 10,
+    "ValueType": 10.01,
+    "ValueTypeList": [
+      4,
+      7
+    ],
+    "Name": "",
+    "NameList": [],
+    "ValueBool": false,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 11,
+    "ValueType": 11.01,
+    "ValueTypeList": [
+      4,
+      8
+    ],
+    "Name": "",
+    "NameList": [],
+    "ValueBool": false,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 12,
+    "ValueType": 12.01,
+    "ValueTypeList": [
+      4,
+      9
+    ],
+    "Name": "",
+    "NameList": [],
+    "ValueBool": false,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 13,
+    "ValueType": 13.01,
+    "ValueTypeList": [
+      4,
+      10
+    ],
+    "Name": "",
+    "NameList": [],
+    "ValueBool": false,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 14,
+    "ValueType": 14.01,
+    "ValueTypeList": [
+      4,
+      11
+    ],
+    "Name": "",
+    "NameList": [],
+    "ValueBool": false,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 15,
+    "ValueType": 15.01,
+    "ValueTypeList": [
+      4,
+      12
+    ],
+    "Name": "",
+    "NameList": [],
+    "ValueBool": false,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 16,
+    "ValueType": 16.01,
+    "ValueTypeList": [
+      4,
+      13
+    ],
+    "Name": "",
+    "NameList": [],
+    "ValueBool": false,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 17,
+    "ValueType": 17.01,
+    "ValueTypeList": [
+      4,
+      14
+    ],
+    "Name": "",
+    "NameList": [],
+    "ValueBool": false,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 18,
+    "ValueType": 18.01,
+    "ValueTypeList": [
+      4,
+      15
+    ],
+    "Name": "",
+    "NameList": [],
+    "ValueBool": false,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 20,
+    "ValueType": 2.0,
+    "ValueTypeList": [
+      4,
+      17
+    ],
+    "Name": "",
+    "NameList": [],
+    "ValueBool": false,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 21,
+    "ValueType": 2.0,
+    "ValueTypeList": [
+      4,
+      18
+    ],
+    "Name": "",
+    "NameList": [],
+    "ValueBool": false,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 22,
+    "ValueType": 2.0,
+    "ValueTypeList": [
+      4,
+      19
+    ],
+    "Name": "",
+    "NameList": [],
+    "ValueBool": false,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 23,
+    "ValueType": 2.0,
+    "ValueTypeList": [
+      4,
+      20
+    ],
+    "Name": "",
+    "NameList": [],
+    "ValueBool": false,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 24,
+    "ValueType": 2.0,
+    "ValueTypeList": [
+      4,
+      21
+    ],
+    "Name": "",
+    "NameList": [],
+    "ValueBool": false,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 25,
+    "ValueType": 2.0,
+    "ValueTypeList": [
+      4,
+      22
+    ],
+    "Name": "",
+    "NameList": [],
+    "ValueBool": false,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 26,
+    "ValueType": 2.0,
+    "ValueTypeList": [
+      4,
+      23
+    ],
+    "Name": "",
+    "NameList": [],
+    "ValueBool": false,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 27,
+    "ValueType": 2.0,
+    "ValueTypeList": [
+      4,
+      24
+    ],
+    "Name": "",
+    "NameList": [],
+    "ValueBool": false,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 28,
+    "ValueType": 2.0,
+    "ValueTypeList": [
+      4,
+      25
+    ],
+    "Name": "",
+    "NameList": [],
+    "ValueBool": false,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 29,
+    "ValueType": 2.0,
+    "ValueTypeList": [
+      4,
+      26
+    ],
+    "Name": "",
+    "NameList": [],
+    "ValueBool": false,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 30,
+    "ValueType": 2.0,
+    "ValueTypeList": [
+      4,
+      27
+    ],
+    "Name": "",
+    "NameList": [],
+    "ValueBool": false,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 31,
+    "ValueType": 2.0,
+    "ValueTypeList": [
+      4,
+      28
+    ],
+    "Name": "",
+    "NameList": [],
+    "ValueBool": false,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 32,
+    "ValueType": 2.0,
+    "ValueTypeList": [
+      4,
+      29
+    ],
+    "Name": "",
+    "NameList": [],
+    "ValueBool": false,
+    "ValueBoolList": []
+  },
+  {
+    "Id": 33,
+    "ValueType": 2.0,
+    "ValueTypeList": [
+      4,
+      30
+    ],
+    "Name": "",
+    "NameList": [],
+    "ValueBool": false,
+    "ValueBoolList": []
+  }
+]

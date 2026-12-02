@@ -1,0 +1,362 @@
+﻿[
+  {
+    "Id": "1",
+    "CycleType": "1",
+    "phaseId": 1,
+    "NeedPro": 16,
+    "AwardId": "Infinite_Live",
+    "AwardNum": 10
+  },
+  {
+    "Id": "2",
+    "CycleType": "1",
+    "phaseId": 2,
+    "NeedPro": 32,
+    "AwardId": "ItemReverse",
+    "AwardNum": 1
+  },
+  {
+    "Id": "3",
+    "CycleType": "1",
+    "phaseId": 3,
+    "NeedPro": 48,
+    "AwardId": "Coin",
+    "AwardNum": 30
+  },
+  {
+    "Id": "4",
+    "CycleType": "1",
+    "phaseId": 4,
+    "NeedPro": 48,
+    "AwardId": "ItemReverse",
+    "AwardNum": 1
+  },
+  {
+    "Id": "5",
+    "CycleType": "1",
+    "phaseId": 5,
+    "NeedPro": 56,
+    "AwardId": "Coin",
+    "AwardNum": 30
+  },
+  {
+    "Id": "6",
+    "CycleType": "1",
+    "phaseId": 6,
+    "NeedPro": 64,
+    "AwardId": "Infinite_Live",
+    "AwardNum": 15
+  },
+  {
+    "Id": "7",
+    "CycleType": "1",
+    "phaseId": 7,
+    "NeedPro": 64,
+    "AwardId": "ItemExChange",
+    "AwardNum": 1
+  },
+  {
+    "Id": "8",
+    "CycleType": "1",
+    "phaseId": 8,
+    "NeedPro": 56,
+    "AwardId": "Coin",
+    "AwardNum": 50
+  },
+  {
+    "Id": "9",
+    "CycleType": "1",
+    "phaseId": 9,
+    "NeedPro": 96,
+    "AwardId": "ItemAddBottle",
+    "AwardNum": 1
+  },
+  {
+    "Id": "10",
+    "CycleType": "1",
+    "phaseId": 10,
+    "NeedPro": 64,
+    "AwardId": "ItemReverse",
+    "AwardNum": 1
+  },
+  {
+    "Id": "11",
+    "CycleType": "1",
+    "phaseId": 11,
+    "NeedPro": 56,
+    "AwardId": "Infinite_Live",
+    "AwardNum": 15
+  },
+  {
+    "Id": "12",
+    "CycleType": "1",
+    "phaseId": 12,
+    "NeedPro": 112,
+    "AwardId": "Coin",
+    "AwardNum": 100
+  },
+  {
+    "Id": "13",
+    "CycleType": "1",
+    "phaseId": 13,
+    "NeedPro": 80,
+    "AwardId": "ItemReverse",
+    "AwardNum": 1
+  },
+  {
+    "Id": "14",
+    "CycleType": "1",
+    "phaseId": 14,
+    "NeedPro": 96,
+    "AwardId": "ItemAddBottle",
+    "AwardNum": 1
+  },
+  {
+    "Id": "15",
+    "CycleType": "1",
+    "phaseId": 15,
+    "NeedPro": 96,
+    "AwardId": "ItemExChange",
+    "AwardNum": 1
+  },
+  {
+    "Id": "16",
+    "CycleType": "1",
+    "phaseId": 16,
+    "NeedPro": 128,
+    "AwardId": "Infinite_Live",
+    "AwardNum": 30
+  },
+  {
+    "Id": "17",
+    "CycleType": "1",
+    "phaseId": 17,
+    "NeedPro": 96,
+    "AwardId": "ItemReverse",
+    "AwardNum": 1
+  },
+  {
+    "Id": "18",
+    "CycleType": "1",
+    "phaseId": 18,
+    "NeedPro": 160,
+    "AwardId": "Coin",
+    "AwardNum": 200
+  },
+  {
+    "Id": "19",
+    "CycleType": "1",
+    "phaseId": 19,
+    "NeedPro": 96,
+    "AwardId": "ItemExChange",
+    "AwardNum": 1
+  },
+  {
+    "Id": "20",
+    "CycleType": "1",
+    "phaseId": 20,
+    "NeedPro": 192,
+    "AwardId": "Infinite_Live",
+    "AwardNum": 30
+  },
+  {
+    "Id": "21",
+    "CycleType": "1",
+    "phaseId": 21,
+    "NeedPro": 128,
+    "AwardId": "ItemAddBottle",
+    "AwardNum": 1
+  },
+  {
+    "Id": "22",
+    "CycleType": "1",
+    "phaseId": 22,
+    "NeedPro": 128,
+    "AwardId": "ItemReverse",
+    "AwardNum": 1
+  },
+  {
+    "Id": "23",
+    "CycleType": "1",
+    "phaseId": 23,
+    "NeedPro": 240,
+    "AwardId": "Coin",
+    "AwardNum": 1000
+  },
+  {
+    "Id": "24",
+    "CycleType": "1",
+    "phaseId": 24,
+    "NeedPro": 320,
+    "AwardId": "Infinite_Live",
+    "AwardNum": 60
+  },
+  {
+    "Id": "25",
+    "CycleType": "1",
+    "phaseId": 25,
+    "NeedPro": 400,
+    "AwardId": "Coin",
+    "AwardNum": 3000
+  },
+  {
+    "Id": "26",
+    "CycleType": "2",
+    "phaseId": 1,
+    "NeedPro": 24,
+    "AwardId": "Infinite_Live",
+    "AwardNum": 15
+  },
+  {
+    "Id": "27",
+    "CycleType": "2",
+    "phaseId": 2,
+    "NeedPro": 40,
+    "AwardId": "ItemReverse",
+    "AwardNum": 1
+  },
+  {
+    "Id": "28",
+    "CycleType": "2",
+    "phaseId": 3,
+    "NeedPro": 48,
+    "AwardId": "Coin",
+    "AwardNum": 30
+  },
+  {
+    "Id": "29",
+    "CycleType": "2",
+    "phaseId": 4,
+    "NeedPro": 72,
+    "AwardId": "ItemReverse",
+    "AwardNum": 1
+  },
+  {
+    "Id": "30",
+    "CycleType": "2",
+    "phaseId": 5,
+    "NeedPro": 80,
+    "AwardId": "Infinite_Live",
+    "AwardNum": 15
+  },
+  {
+    "Id": "31",
+    "CycleType": "2",
+    "phaseId": 6,
+    "NeedPro": 64,
+    "AwardId": "ItemExChange",
+    "AwardNum": 1
+  },
+  {
+    "Id": "32",
+    "CycleType": "2",
+    "phaseId": 7,
+    "NeedPro": 96,
+    "AwardId": "Coin",
+    "AwardNum": 50
+  },
+  {
+    "Id": "33",
+    "CycleType": "2",
+    "phaseId": 8,
+    "NeedPro": 128,
+    "AwardId": "ItemExChange",
+    "AwardNum": 1
+  },
+  {
+    "Id": "34",
+    "CycleType": "2",
+    "phaseId": 9,
+    "NeedPro": 160,
+    "AwardId": "Infinite_Live",
+    "AwardNum": 30
+  },
+  {
+    "Id": "35",
+    "CycleType": "2",
+    "phaseId": 10,
+    "NeedPro": 96,
+    "AwardId": "ItemAddBottle",
+    "AwardNum": 1
+  },
+  {
+    "Id": "36",
+    "CycleType": "2",
+    "phaseId": 11,
+    "NeedPro": 96,
+    "AwardId": "Coin",
+    "AwardNum": 100
+  },
+  {
+    "Id": "37",
+    "CycleType": "2",
+    "phaseId": 12,
+    "NeedPro": 120,
+    "AwardId": "ItemReverse",
+    "AwardNum": 1
+  },
+  {
+    "Id": "38",
+    "CycleType": "2",
+    "phaseId": 13,
+    "NeedPro": 144,
+    "AwardId": "ItemExChange",
+    "AwardNum": 1
+  },
+  {
+    "Id": "39",
+    "CycleType": "2",
+    "phaseId": 14,
+    "NeedPro": 160,
+    "AwardId": "Infinite_Live",
+    "AwardNum": 30
+  },
+  {
+    "Id": "40",
+    "CycleType": "2",
+    "phaseId": 15,
+    "NeedPro": 240,
+    "AwardId": "ItemReverse",
+    "AwardNum": 2
+  },
+  {
+    "Id": "41",
+    "CycleType": "2",
+    "phaseId": 16,
+    "NeedPro": 240,
+    "AwardId": "ItemExChange",
+    "AwardNum": 2
+  },
+  {
+    "Id": "42",
+    "CycleType": "2",
+    "phaseId": 17,
+    "NeedPro": 320,
+    "AwardId": "ItemAddBottle",
+    "AwardNum": 2
+  },
+  {
+    "Id": "43",
+    "CycleType": "2",
+    "phaseId": 18,
+    "NeedPro": 320,
+    "AwardId": "Coin",
+    "AwardNum": 1000
+  },
+  {
+    "Id": "44",
+    "CycleType": "2",
+    "phaseId": 19,
+    "NeedPro": 240,
+    "AwardId": "Infinite_Live",
+    "AwardNum": 60
+  },
+  {
+    "Id": "45",
+    "CycleType": "2",
+    "phaseId": 20,
+    "NeedPro": 400,
+    "AwardId": "Coin",
+    "AwardNum": 2000
+  }
+]

@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 9d6d4cd7586e853438dd2669e1c5d5d9, type: 3}
   m_Name: HMExcelConfigSetting
   m_EditorClassIdentifier: 
-  ExcelFilePath: Excel
+  ExcelFilePath: E:\Code\HMExcelConfig\Excel
   CodePath: Assets/ConfigCode
+  JsonFilePath: ExcelJson
   DataFilePath: Assets/Bundles/Config
-  codeTemplatePath: Assets/HMExcelConfigSetting/ConfigCategory.cs.template
